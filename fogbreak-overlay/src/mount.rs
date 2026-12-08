@@ -668,7 +668,7 @@ fn build_mount_handle(
         let entry_c = entry.clone();
         let handle_c = handle.clone();
         let shared_c = shared.clone();
-        let cb = Closure::<dyn FnMut(JsValue) -> js_sys::Promise>::new(move |canvas_arg| {
+        let cb = Closure::<dyn FnMut(JsValue) -> js_sys::Promise>::new(move |canvas_arg: JsValue| {
             let h_id = h_id.clone();
             let entry_c = entry_c.clone();
             let handle_c = handle_c.clone();

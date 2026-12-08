@@ -24,6 +24,17 @@ use web_sys::HtmlCanvasElement;
 
 use crate::{host_bridge, theme};
 
+#[derive(Clone, Debug)]
+struct WebDisplay;
+
+impl eframe::wgpu::rwh::HasDisplayHandle for WebDisplay {
+    fn display_handle(
+        &self,
+    ) -> Result<eframe::wgpu::rwh::DisplayHandle<'_>, eframe::wgpu::rwh::HandleError> {
+        Ok(eframe::wgpu::rwh::DisplayHandle::web())
+    }
+}
+
 pub struct SharedLightState {
     pub app: LightcraftApp,
     pub bridge: host_bridge::SharedBridge,
@@ -49,8 +60,72 @@ struct SliceEntry {
 
 thread_local! {
     static SHARED_STATE: RefCell<Option<Rc<RefCell<SharedLightState>>>> = const { RefCell::new(None) };
+    static SHARED_WGPU: RefCell<Option<eframe::egui_wgpu::WgpuSetupExisting>> = const { RefCell::new(None) };
     static REGISTRY: RefCell<MountRegistry> = RefCell::new(MountRegistry::default());
     static SLICES: RefCell<HashMap<String, Rc<RefCell<SliceEntry>>>> = RefCell::new(HashMap::new());
+}
+
+async fn ensure_existing_wgpu(
+    canvas: &HtmlCanvasElement,
+) -> Result<eframe::egui_wgpu::WgpuSetupExisting, String> {
+    if let Some(cached) = SHARED_WGPU.with(|cell| cell.borrow().clone()) {
+        return Ok(cached);
+    }
+    let descriptor = eframe::wgpu::InstanceDescriptor {
+        backends: eframe::wgpu::Backends::PRIMARY | eframe::wgpu::Backends::GL,
+        flags: eframe::wgpu::InstanceFlags::from_build_config().with_env(),
+        backend_options: eframe::wgpu::BackendOptions::from_env_or_default(),
+        memory_budget_thresholds: eframe::wgpu::MemoryBudgetThresholds::default(),
+        display: Some(Box::new(WebDisplay)),
+    };
+    let instance = eframe::wgpu::util::new_instance_with_webgpu_detection(descriptor).await;
+    let surface = instance
+        .create_surface(eframe::wgpu::SurfaceTarget::Canvas(canvas.clone()))
+        .map_err(|e| format!("failed to create wgpu surface: {e}"))?;
+    let adapter = instance
+        .request_adapter(&eframe::wgpu::RequestAdapterOptions {
+            power_preference: eframe::wgpu::PowerPreference::HighPerformance,
+            compatible_surface: Some(&surface),
+            force_fallback_adapter: false,
+        })
+        .await
+        .map_err(|e| format!("failed to request wgpu adapter: {e}"))?;
+    let base_limits = if adapter.get_info().backend == eframe::wgpu::Backend::Gl {
+        eframe::wgpu::Limits::downlevel_webgl2_defaults()
+    } else {
+        eframe::wgpu::Limits::default()
+    };
+    let max_tex = 8192.min(adapter.limits().max_texture_dimension_2d);
+    let required_limits = eframe::wgpu::Limits {
+        max_texture_dimension_2d: max_tex,
+        ..base_limits
+    };
+    let (device, queue) = adapter
+        .request_device(&eframe::wgpu::DeviceDescriptor {
+            label: Some("fogbreak-light-wgpu-device"),
+            required_limits,
+            ..Default::default()
+        })
+        .await
+        .map_err(|e| format!("failed to request wgpu device: {e}"))?;
+    drop(surface);
+    let existing = eframe::egui_wgpu::WgpuSetupExisting {
+        instance,
+        adapter,
+        device,
+        queue,
+    };
+    SHARED_WGPU.with(|cell| {
+        *cell.borrow_mut() = Some(existing.clone());
+    });
+    Ok(existing)
+}
+
+fn web_options_existing(existing: eframe::egui_wgpu::WgpuSetupExisting) -> eframe::WebOptions {
+    let mut options = eframe::WebOptions::default();
+    options.renderer = eframe::Renderer::Wgpu;
+    options.wgpu_options.wgpu_setup = eframe::egui_wgpu::WgpuSetup::Existing(existing);
+    options
 }
 
 pub fn normalize_mount_options(opts: &JsValue) -> MountOptions {
@@ -601,7 +676,10 @@ fn build_mount_handle(
                 let next_canvas = canvas_arg
                     .dyn_into::<HtmlCanvasElement>()
                     .unwrap_or_else(|_| entry_c.borrow().canvas.clone());
-                let options = eframe::WebOptions::default();
+                let existing = ensure_existing_wgpu(&next_canvas)
+                    .await
+                    .map_err(|e| JsValue::from_str(&e))?;
+                let options = web_options_existing(existing);
                 let runner = eframe::WebRunner::new();
                 let shared_for_app = shared_c.clone();
                 let entry_for_app = entry_c.clone();
@@ -810,7 +888,10 @@ pub async fn mount_with_options(
         return Err(JsValue::from_str("only WgpuSetup::Existing is permitted"));
     }
     apply_canvas_attributes(&canvas, &rec);
-    let web_opts = eframe::WebOptions::default();
+    let existing = ensure_existing_wgpu(&canvas)
+        .await
+        .map_err(|e| JsValue::from_str(&e))?;
+    let web_opts = web_options_existing(existing);
     let runner = eframe::WebRunner::new();
 
     let input_map = ViewportInputMap {

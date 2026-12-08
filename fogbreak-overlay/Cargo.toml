@@ -27,7 +27,7 @@ lightcraft-geom = { path = "../crates/geom" }
 lightcraft-raster = { workspace = true }
 lightcraft-ui-egui = { workspace = true }
 lightcraft-web = { path = "../apps/lightcraft-web", default-features = false }
-eframe = { workspace = true, features = ["default_fonts", "glow"] }
+eframe = { workspace = true, features = ["default_fonts", "glow", "wgpu"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 log = { workspace = true }

@@ -14,12 +14,16 @@ name = "fogbreak-light"
 path = "src/main.rs"
 
 [dependencies]
+fogbreak-craft-theme = { path = "../../craft-theme" }
+fogbreak-craft-mount = { path = "../../craft-mount" }
 egui = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 lightcraft-catalog = { workspace = true }
 lightcraft-codecs = { workspace = true }
+lightcraft-develop = { workspace = true }
 lightcraft-engine = { workspace = true }
+lightcraft-geom = { path = "../crates/geom" }
 lightcraft-raster = { workspace = true }
 lightcraft-ui-egui = { workspace = true }
 lightcraft-web = { path = "../apps/lightcraft-web", default-features = false }
